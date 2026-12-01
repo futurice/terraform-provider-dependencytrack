@@ -265,12 +265,14 @@ func TestReadWithoutWriteOnlyStoresServerConfig(t *testing.T) {
 	}
 }
 
+type updateCase struct {
+	stateVersion types.Int64
+	planVersion  int64
+	want         string
+}
+
 func TestUpdateSendsWriteOnlyConfigOnlyWhenVersionChanges(t *testing.T) {
-	tests := map[string]struct {
-		stateVersion types.Int64
-		planVersion  int64
-		want         string
-	}{
+	tests := map[string]updateCase{
 		"unchanged version keeps the server config": {types.Int64Value(1), 1, testWebhook},
 		"bumped version sends the new config":       {types.Int64Value(1), 2, testOtherWebhook},
 		"switching to write-only sends the config":  {types.Int64Null(), 1, testOtherWebhook},
@@ -278,39 +280,42 @@ func TestUpdateSendsWriteOnlyConfigOnlyWhenVersionChanges(t *testing.T) {
 
 	for _, version := range []string{"4.14.5", "5.2.0"} {
 		for name, tt := range tests {
-			t.Run(version+"/"+name, func(t *testing.T) {
-				fake, client := newFakeDT(t, version, testWebhook)
-				r, s := testSchemaResource(t, client)
-				state := testModel(types.StringNull(), types.StringNull(), tt.stateVersion)
-				if tt.stateVersion.IsNull() {
-					state.PublisherConfig = types.StringValue(testWebhook)
-				}
-				plan := testModel(types.StringNull(), types.StringNull(), types.Int64Value(tt.planVersion))
-				// The config changes with every run, but only a version bump may send it.
-				config := testModel(types.StringNull(), types.StringValue(testOtherWebhook), types.Int64Value(tt.planVersion))
-
-				resp := resource.UpdateResponse{State: toState(t, s, state)}
-				r.Update(context.Background(), resource.UpdateRequest{
-					Plan:   toPlan(t, s, plan),
-					State:  toState(t, s, state),
-					Config: toConfig(t, s, config),
-				}, &resp)
-
-				if resp.Diagnostics.HasError() {
-					t.Fatalf("Update failed: %v", resp.Diagnostics)
-				}
-				if got := fake.lastUpdate(t); got != tt.want {
-					t.Errorf("expected %q to be sent, got %q", tt.want, got)
-				}
-				got := getModel(t, resp.State)
-				if !got.PublisherConfig.IsNull() {
-					t.Errorf("expected publisher_config to stay null in state, got %s", got.PublisherConfig)
-				}
-				if got.PublisherConfigWOVersion.ValueInt64() != tt.planVersion {
-					t.Errorf("expected publisher_config_wo_version %d, got %s", tt.planVersion, got.PublisherConfigWOVersion)
-				}
-			})
+			t.Run(version+"/"+name, func(t *testing.T) { testUpdateWriteOnly(t, version, tt) })
 		}
+	}
+}
+
+func testUpdateWriteOnly(t *testing.T, version string, tt updateCase) {
+	t.Helper()
+	fake, client := newFakeDT(t, version, testWebhook)
+	r, s := testSchemaResource(t, client)
+	state := testModel(types.StringNull(), types.StringNull(), tt.stateVersion)
+	if tt.stateVersion.IsNull() {
+		state.PublisherConfig = types.StringValue(testWebhook)
+	}
+	plan := testModel(types.StringNull(), types.StringNull(), types.Int64Value(tt.planVersion))
+	// The config changes with every run, but only a version bump may send it.
+	config := testModel(types.StringNull(), types.StringValue(testOtherWebhook), types.Int64Value(tt.planVersion))
+
+	resp := resource.UpdateResponse{State: toState(t, s, state)}
+	r.Update(context.Background(), resource.UpdateRequest{
+		Plan:   toPlan(t, s, plan),
+		State:  toState(t, s, state),
+		Config: toConfig(t, s, config),
+	}, &resp)
+
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("Update failed: %v", resp.Diagnostics)
+	}
+	if got := fake.lastUpdate(t); got != tt.want {
+		t.Errorf("expected %q to be sent, got %q", tt.want, got)
+	}
+	got := getModel(t, resp.State)
+	if !got.PublisherConfig.IsNull() {
+		t.Errorf("expected publisher_config to stay null in state, got %s", got.PublisherConfig)
+	}
+	if got.PublisherConfigWOVersion.ValueInt64() != tt.planVersion {
+		t.Errorf("expected publisher_config_wo_version %d, got %s", tt.planVersion, got.PublisherConfigWOVersion)
 	}
 }
 
