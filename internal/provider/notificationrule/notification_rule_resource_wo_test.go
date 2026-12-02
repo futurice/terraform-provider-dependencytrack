@@ -201,6 +201,9 @@ func TestModifyPlanLeavingWriteOnlyOnV5ExpectsTheServerConfig(t *testing.T) {
 	if !got.PublisherConfig.IsUnknown() {
 		t.Errorf("expected an unknown publisher_config in the plan, got %s", got.PublisherConfig)
 	}
+	if warnings := resp.Diagnostics.Warnings(); len(warnings) != 1 || warnings[0].Summary() != "Publisher Config Moves Into State" {
+		t.Errorf("expected one warning that the config moves into state, got %v", warnings)
+	}
 }
 
 func TestCreateSendsWriteOnlyConfigAndKeepsItOutOfState(t *testing.T) {

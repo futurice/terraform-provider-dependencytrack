@@ -207,13 +207,18 @@ func (r *NotificationRuleResource) ModifyPlan(ctx context.Context, req resource.
 		return
 	}
 
+	if v5 && leavingWriteOnly {
+		resp.Diagnostics.AddAttributeWarning(path.Root("publisher_config_wo"), "Publisher Config Moves Into State",
+			"Dependency-Track v5 requires a publisher config on every rule, so removing publisher_config_wo keeps the current one on the server. "+
+				"Terraform reads it back into publisher_config, which stores it in state in plain text. Keep publisher_config_wo set if the config holds a secret.")
+		// The kept config comes back from the server, and state is null after the write-only path.
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("publisher_config"), types.StringUnknown())...)
+		return
+	}
+
 	if v5 {
 		resp.Diagnostics.AddAttributeWarning(path.Root("publisher_config"), "Publisher Config Kept",
 			"Dependency-Track v5 requires a publisher config on every rule, so removing publisher_config keeps the current one. Set it to change it.")
-		if leavingWriteOnly {
-			// The kept config comes back from the server, and state is null after the write-only path.
-			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("publisher_config"), types.StringUnknown())...)
-		}
 		return
 	}
 
