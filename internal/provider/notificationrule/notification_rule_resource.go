@@ -408,8 +408,7 @@ func keepEquivalentPublisherConfig(rule, prior NotificationRuleResourceModel) No
 	return rule
 }
 
-// keepWriteOnly carries publisher_config_wo_version over from prior, and keeps the server's publisher config out of
-// state while it's set, since that config came from publisher_config_wo.
+// keepWriteOnly carries the version over and keeps the server's config out of state while it's set.
 func keepWriteOnly(rule, prior NotificationRuleResourceModel) NotificationRuleResourceModel {
 	rule.PublisherConfigWO = types.StringNull()
 	rule.PublisherConfigWOVersion = prior.PublisherConfigWOVersion
