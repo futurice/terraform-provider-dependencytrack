@@ -127,6 +127,7 @@ func (r *NotificationRuleResource) Schema(ctx context.Context, req resource.Sche
 			"publisher_config_wo": schema.StringAttribute{
 				MarkdownDescription: "Publisher configuration in JSON format, like `publisher_config`, but write-only, so it never reaches the plan or state. " +
 					"Use it for configs that hold secrets such as webhook URLs. While it's set, `publisher_config` stays null in state and Terraform can't detect changes made outside it. " +
+					"Removing it on Dependency-Track v5 keeps the current config on the server, and Terraform then reads it into `publisher_config` and stores it in state in plain text. On v4 removing it clears the config. " +
 					"Conflicts with `publisher_config`. Requires Terraform 1.11 or later.",
 				Optional:  true,
 				Sensitive: true,
