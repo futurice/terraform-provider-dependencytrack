@@ -13,9 +13,10 @@ Notification rule
 ## Example Usage
 
 ```terraform
+# On Dependency-Track v4, set publisher_class = "org.dependencytrack.notification.publisher.SlackPublisher" instead of extension_name.
 resource "dependencytrack_notification_publisher" "slack" {
   name               = "Slack"
-  publisher_class    = "org.dependencytrack.notification.publisher.SlackPublisher"
+  extension_name     = "slack"
   template_mime_type = "application/json"
   template           = file("slack.json.peb")
 }
@@ -27,7 +28,7 @@ ephemeral "vault_kv_secret_v2" "slack" {
 }
 
 locals {
-  slack_config = jsonencode({ destinationUrl = ephemeral.vault_kv_secret_v2.slack.data["webhook_url"] })
+  slack_config = jsonencode({ destinationUrl = ephemeral.vault_kv_secret_v2.slack.data["webhookUrl"] })
 }
 
 resource "dependencytrack_notification_rule" "vulnerabilities" {
