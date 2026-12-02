@@ -206,6 +206,29 @@ func TestModifyPlanLeavingWriteOnlyOnV5ExpectsTheServerConfig(t *testing.T) {
 	}
 }
 
+func TestModifyPlanLeavingWriteOnlyOnV4ClearsTheConfig(t *testing.T) {
+	_, client := newFakeDT(t, "4.14.5", testWebhook)
+	r, s := testSchemaResource(t, client)
+	state := toState(t, s, testModel(types.StringNull(), types.StringNull(), types.Int64Value(1)))
+	plan := toPlan(t, s, testModel(types.StringNull(), types.StringNull(), types.Int64Null()))
+	config := toConfig(t, s, testModel(types.StringNull(), types.StringNull(), types.Int64Null()))
+
+	resp := resource.ModifyPlanResponse{Plan: plan}
+	r.ModifyPlan(context.Background(), resource.ModifyPlanRequest{Config: config, Plan: plan, State: state}, &resp)
+
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("ModifyPlan failed: %v", resp.Diagnostics)
+	}
+	var got NotificationRuleResourceModel
+	resp.Plan.Get(context.Background(), &got)
+	if !got.PublisherConfig.IsNull() {
+		t.Errorf("expected a null publisher_config in the plan, got %s", got.PublisherConfig)
+	}
+	if warnings := resp.Diagnostics.Warnings(); len(warnings) != 0 {
+		t.Errorf("expected no warnings on v4, got %v", warnings)
+	}
+}
+
 func TestCreateSendsWriteOnlyConfigAndKeepsItOutOfState(t *testing.T) {
 	for _, version := range []string{"4.14.5", "5.2.0"} {
 		t.Run(version, func(t *testing.T) {
@@ -344,5 +367,30 @@ func TestUpdateLeavingWriteOnlyOnV5KeepsServerConfig(t *testing.T) {
 	}
 	if got := getModel(t, resp.State); got.PublisherConfig.ValueString() != testWebhook || !got.PublisherConfigWOVersion.IsNull() {
 		t.Errorf("expected the server config in state and no version, got %s and %s", got.PublisherConfig, got.PublisherConfigWOVersion)
+	}
+}
+
+func TestUpdateLeavingWriteOnlyOnV4ClearsTheConfig(t *testing.T) {
+	fake, client := newFakeDT(t, "4.14.5", testWebhook)
+	r, s := testSchemaResource(t, client)
+	state := testModel(types.StringNull(), types.StringNull(), types.Int64Value(1))
+	plan := testModel(types.StringNull(), types.StringNull(), types.Int64Null())
+	config := testModel(types.StringNull(), types.StringNull(), types.Int64Null())
+
+	resp := resource.UpdateResponse{State: toState(t, s, state)}
+	r.Update(context.Background(), resource.UpdateRequest{
+		Plan:   toPlan(t, s, plan),
+		State:  toState(t, s, state),
+		Config: toConfig(t, s, config),
+	}, &resp)
+
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("Update failed: %v", resp.Diagnostics)
+	}
+	if got := fake.lastUpdate(t); got != "" {
+		t.Errorf("expected an empty config to be sent, got %q", got)
+	}
+	if got := getModel(t, resp.State); !got.PublisherConfig.IsNull() || !got.PublisherConfigWOVersion.IsNull() {
+		t.Errorf("expected no publisher config and no version in state, got %s and %s", got.PublisherConfig, got.PublisherConfigWOVersion)
 	}
 }

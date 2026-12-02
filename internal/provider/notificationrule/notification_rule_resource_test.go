@@ -540,6 +540,15 @@ func TestAccNotificationRuleResource_publisherConfigWriteOnly(t *testing.T) {
 					checkWriteOnlyPublisherConfigNotInState(ruleResourceName, "2"),
 				),
 			},
+			{
+				// Dropping both attributes clears the config on v4. v5 keeps it, and then it's in state.
+				Config: testAccNotificationRuleConfigBasic(testDependencyTrack, testPublisher.Name, ruleName, "PORTFOLIO", "INFORMATIONAL"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply:             []plancheck.PlanCheck{plancheck.ExpectResourceAction(ruleResourceName, plancheck.ResourceActionUpdate)},
+					PostApplyPostRefresh: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: checkLeftWriteOnly(ctx, ruleResourceName, second),
+			},
 		},
 		CheckDestroy: notificationruletestutils.TestAccCheckNotificationRuleDoesNotExists(ctx, testDependencyTrack, ruleResourceName),
 	})
@@ -618,6 +627,40 @@ func checkServerPublisherConfig(ctx context.Context, resourceName, expected stri
 		}
 		return nil
 	}
+}
+
+// checkLeftWriteOnly checks the config after both write-only attributes are removed, given the config sent last.
+func checkLeftWriteOnly(ctx context.Context, resourceName, lastSent string) resource.TestCheckFunc {
+	if !testDependencyTrack.IsV5() {
+		return resource.ComposeAggregateTestCheckFunc(
+			func(state *terraform.State) error {
+				rule, err := notificationruletestutils.FindNotificationRuleByResourceName(ctx, testDependencyTrack, state, resourceName)
+				if err != nil {
+					return err
+				}
+				if rule == nil || rule.PublisherConfig != "" {
+					return fmt.Errorf("expected the publisher config for %s to be cleared, got %v", resourceName, rule)
+				}
+				return nil
+			},
+			resource.TestCheckNoResourceAttr(resourceName, "publisher_config"),
+			resource.TestCheckNoResourceAttr(resourceName, "publisher_config_wo_version"),
+		)
+	}
+	return resource.ComposeAggregateTestCheckFunc(
+		checkServerPublisherConfig(ctx, resourceName, lastSent),
+		resource.TestCheckNoResourceAttr(resourceName, "publisher_config_wo_version"),
+		func(state *terraform.State) error {
+			rs, ok := state.RootModule().Resources[resourceName]
+			if !ok {
+				return fmt.Errorf("resource %s not found in state", resourceName)
+			}
+			if got := rs.Primary.Attributes["publisher_config"]; !utils.JSONEqual(got, lastSent) {
+				return fmt.Errorf("expected publisher_config %s in state, got %q", lastSent, got)
+			}
+			return nil
+		},
+	)
 }
 
 func checkWriteOnlyPublisherConfigNotInState(resourceName, version string) resource.TestCheckFunc {
