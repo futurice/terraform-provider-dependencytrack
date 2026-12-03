@@ -56,12 +56,14 @@ resource "dependencytrack_notification_rule" "vulnerabilities" {
 
 ### Optional
 
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
 - `enabled` (Boolean)
 - `log_successful_publish` (Boolean)
 - `notify_children` (Boolean)
 - `notify_on` (Set of String)
 - `publisher_config` (String) Publisher configuration in JSON format. Dependency-Track v5 validates it against the publisher's rule config schema and fills in a default when it's omitted. Removing it clears the config on v4. v5 always has one, so there the current config stays.
-- `publisher_config_wo` (String, Sensitive) Publisher configuration in JSON format, like `publisher_config`, but write-only, so it never reaches the plan or state. Use it for configs that hold secrets such as webhook URLs. While it's set, `publisher_config` stays null in state and Terraform can't detect changes made outside it. Removing it on Dependency-Track v5 keeps the current config on the server, and Terraform then reads it into `publisher_config` and stores it in state in plain text. On v4 removing it clears the config. Conflicts with `publisher_config`. Requires Terraform 1.11 or later.
+- `publisher_config_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Publisher configuration in JSON format, like `publisher_config`, but write-only, so it never reaches the plan or state. Use it for configs that hold secrets such as webhook URLs. While it's set, `publisher_config` stays null in state and Terraform can't detect changes made outside it. Removing it on Dependency-Track v5 keeps the current config on the server, and Terraform then reads it into `publisher_config` and stores it in state in plain text. On v4 removing it clears the config. Conflicts with `publisher_config`.
 - `publisher_config_wo_version` (Number) Change this to send a new `publisher_config_wo` to Dependency-Track, since Terraform can't compare write-only values. Required with `publisher_config_wo`, so a changed config can't be left unsent. For a config that isn't ephemeral, a hash such as `parseint(substr(sha256(local.config), 0, 12), 16)` changes with it. Terraform won't hash an ephemeral value into a stored attribute, so bump the number by hand when an ephemeral config changes.
 
 ### Read-Only
