@@ -68,7 +68,7 @@ func (r *SecretResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				Optional:            true,
 			},
 			"value_wo": schema.StringAttribute{
-				MarkdownDescription: "Value of the secret. Write-only, so it never reaches the Terraform state. Requires Terraform 1.11 or later.",
+				MarkdownDescription: "Value of the secret. Write-only, so it never reaches the Terraform state.",
 				Required:            true,
 				Sensitive:           true,
 				WriteOnly:           true,

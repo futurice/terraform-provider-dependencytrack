@@ -21,7 +21,9 @@ import (
 	"github.com/futurice/terraform-provider-dependencytrack/internal/utils"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfversion"
 )
 
 var testPublisher, testOtherPublisher dtrack.NotificationPublisher
@@ -495,6 +497,224 @@ func TestAccNotificationRuleResource_failedUpdateTaintsRule(t *testing.T) {
 			},
 		},
 	})
+}
+
+func TestAccNotificationRuleResource_publisherConfigWriteOnly(t *testing.T) {
+	ctx := testutils.CreateTestContext(t)
+
+	ruleResourceName := notificationruletestutils.CreateNotificationRuleResourceName("test")
+	ruleName := acctest.RandomWithPrefix("test-notification-rule")
+	first, second, unsent := slackPublisherConfig("wo-first"), slackPublisherConfig("wo-second"), slackPublisherConfig("wo-unsent")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testutils.TestAccPreCheck(t) },
+		ProtoV6ProviderFactories: testutils.TestAccProtoV6ProviderFactories,
+		TerraformVersionChecks:   []tfversion.TerraformVersionCheck{tfversion.SkipBelow(tfversion.Version1_11_0)},
+		Steps: []resource.TestStep{
+			{
+				Config: testAccNotificationRuleConfigWriteOnly(testDependencyTrack, testPublisher.Name, ruleName, first, 1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					checkServerPublisherConfig(ctx, ruleResourceName, first),
+					checkWriteOnlyPublisherConfigNotInState(ruleResourceName, "1"),
+				),
+			},
+			{
+				// Without a version bump the new value isn't sent, which is why the version is required.
+				Config: testAccNotificationRuleConfigWriteOnly(testDependencyTrack, testPublisher.Name, ruleName, unsent, 1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: checkServerPublisherConfig(ctx, ruleResourceName, first),
+			},
+			{
+				Config: testAccNotificationRuleConfigWriteOnly(testDependencyTrack, testPublisher.Name, ruleName, second, 2),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply:             []plancheck.PlanCheck{plancheck.ExpectResourceAction(ruleResourceName, plancheck.ResourceActionUpdate)},
+					PostApplyPostRefresh: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					checkServerPublisherConfig(ctx, ruleResourceName, second),
+					checkWriteOnlyPublisherConfigNotInState(ruleResourceName, "2"),
+				),
+			},
+			{
+				// Dropping both attributes clears the config on v4. v5 keeps it, and then it's in state.
+				Config: testAccNotificationRuleConfigBasic(testDependencyTrack, testPublisher.Name, ruleName, "PORTFOLIO", "INFORMATIONAL"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply:             []plancheck.PlanCheck{plancheck.ExpectResourceAction(ruleResourceName, plancheck.ResourceActionUpdate)},
+					PostApplyPostRefresh: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: checkLeftWriteOnly(ctx, ruleResourceName, second),
+			},
+		},
+		CheckDestroy: notificationruletestutils.TestAccCheckNotificationRuleDoesNotExists(ctx, testDependencyTrack, ruleResourceName),
+	})
+}
+
+func TestAccNotificationRuleResource_switchToPublisherConfigWriteOnly(t *testing.T) {
+	ctx := testutils.CreateTestContext(t)
+
+	ruleResourceName := notificationruletestutils.CreateNotificationRuleResourceName("test")
+	rule := dtrack.NotificationRule{
+		Name:              acctest.RandomWithPrefix("test-notification-rule"),
+		NotificationLevel: "INFORMATIONAL",
+		Scope:             "PORTFOLIO",
+		Enabled:           true,
+		NotifyOn:          []string{"NEW_VULNERABILITY"},
+		PublisherConfig:   slackPublisherConfig("plain"),
+	}
+	writeOnly := slackPublisherConfig("wo-switched")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testutils.TestAccPreCheck(t) },
+		ProtoV6ProviderFactories: testutils.TestAccProtoV6ProviderFactories,
+		TerraformVersionChecks:   []tfversion.TerraformVersionCheck{tfversion.SkipBelow(tfversion.Version1_11_0)},
+		Steps: []resource.TestStep{
+			{
+				Config: testAccNotificationRuleConfigWithSettings(testDependencyTrack, testPublisher.Name, rule),
+				Check:  resource.TestCheckResourceAttr(ruleResourceName, "publisher_config", rule.PublisherConfig),
+			},
+			{
+				Config: testAccNotificationRuleConfigWriteOnly(testDependencyTrack, testPublisher.Name, rule.Name, writeOnly, 1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					checkServerPublisherConfig(ctx, ruleResourceName, writeOnly),
+					checkWriteOnlyPublisherConfigNotInState(ruleResourceName, "1"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccNotificationRuleResource_publisherConfigWriteOnlyValidation(t *testing.T) {
+	ruleName := acctest.RandomWithPrefix("test-notification-rule")
+	config := slackPublisherConfig("invalid")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testutils.TestAccPreCheck(t) },
+		ProtoV6ProviderFactories: testutils.TestAccProtoV6ProviderFactories,
+		TerraformVersionChecks:   []tfversion.TerraformVersionCheck{tfversion.SkipBelow(tfversion.Version1_11_0)},
+		Steps: []resource.TestStep{
+			{
+				Config:      testAccNotificationRuleConfigWriteOnlyExtra(testDependencyTrack, testPublisher.Name, ruleName, config, fmt.Sprintf("publisher_config_wo_version = 1\n\tpublisher_config = %q", config)),
+				ExpectError: regexp.MustCompile(`Invalid Attribute Combination`),
+			},
+			{
+				Config:      testAccNotificationRuleConfigWriteOnlyExtra(testDependencyTrack, testPublisher.Name, ruleName, config, ""),
+				ExpectError: regexp.MustCompile(`Invalid Attribute Combination`),
+			},
+		},
+	})
+}
+
+// checkServerPublisherConfig checks the config Dependency-Track has, since state never holds the write-only one.
+func checkServerPublisherConfig(ctx context.Context, resourceName, expected string) resource.TestCheckFunc {
+	return func(state *terraform.State) error {
+		rule, err := notificationruletestutils.FindNotificationRuleByResourceName(ctx, testDependencyTrack, state, resourceName)
+		if err != nil {
+			return err
+		}
+		if rule == nil {
+			return fmt.Errorf("rule for %s not found", resourceName)
+		}
+		if !utils.JSONEqual(rule.PublisherConfig, expected) {
+			return fmt.Errorf("expected publisher config %s on the server, got %s", expected, rule.PublisherConfig)
+		}
+		return nil
+	}
+}
+
+// checkLeftWriteOnly checks the config after both write-only attributes are removed, given the config sent last.
+func checkLeftWriteOnly(ctx context.Context, resourceName, lastSent string) resource.TestCheckFunc {
+	if !testDependencyTrack.IsV5() {
+		return resource.ComposeAggregateTestCheckFunc(
+			func(state *terraform.State) error {
+				rule, err := notificationruletestutils.FindNotificationRuleByResourceName(ctx, testDependencyTrack, state, resourceName)
+				if err != nil {
+					return err
+				}
+				if rule == nil || rule.PublisherConfig != "" {
+					return fmt.Errorf("expected the publisher config for %s to be cleared, got %v", resourceName, rule)
+				}
+				return nil
+			},
+			resource.TestCheckNoResourceAttr(resourceName, "publisher_config"),
+			resource.TestCheckNoResourceAttr(resourceName, "publisher_config_wo_version"),
+		)
+	}
+	return resource.ComposeAggregateTestCheckFunc(
+		checkServerPublisherConfig(ctx, resourceName, lastSent),
+		resource.TestCheckNoResourceAttr(resourceName, "publisher_config_wo_version"),
+		func(state *terraform.State) error {
+			rs, ok := state.RootModule().Resources[resourceName]
+			if !ok {
+				return fmt.Errorf("resource %s not found in state", resourceName)
+			}
+			if got := rs.Primary.Attributes["publisher_config"]; !utils.JSONEqual(got, lastSent) {
+				return fmt.Errorf("expected publisher_config %s in state, got %q", lastSent, got)
+			}
+			return nil
+		},
+	)
+}
+
+func checkWriteOnlyPublisherConfigNotInState(resourceName, version string) resource.TestCheckFunc {
+	return resource.ComposeAggregateTestCheckFunc(
+		resource.TestCheckNoResourceAttr(resourceName, "publisher_config"),
+		resource.TestCheckNoResourceAttr(resourceName, "publisher_config_wo"),
+		resource.TestCheckResourceAttr(resourceName, "publisher_config_wo_version", version),
+		func(state *terraform.State) error {
+			rs, ok := state.RootModule().Resources[resourceName]
+			if !ok {
+				return fmt.Errorf("resource %s not found in state", resourceName)
+			}
+			for key, value := range rs.Primary.Attributes {
+				if strings.Contains(value, "example.com") {
+					return fmt.Errorf("state attribute %s holds the publisher config: %s", key, value)
+				}
+			}
+			return nil
+		},
+	)
+}
+
+func testAccNotificationRuleConfigWriteOnly(testDependencyTrack *testutils.TestDependencyTrack, providerName, ruleName, publisherConfig string, version int) string {
+	return testAccNotificationRuleConfigWriteOnlyExtra(testDependencyTrack, providerName, ruleName, publisherConfig, fmt.Sprintf("publisher_config_wo_version = %d", version))
+}
+
+func testAccNotificationRuleConfigWriteOnlyExtra(testDependencyTrack *testutils.TestDependencyTrack, providerName, ruleName, publisherConfig, extra string) string {
+	return testDependencyTrack.AddProviderConfiguration(
+		testutils.ComposeConfigs(
+			fmt.Sprintf(`
+resource "dependencytrack_notification_publisher" "test" {
+	name               = %[1]q
+	%[2]s
+	template_mime_type = "application/json"
+	template           = "{}"
+}
+`,
+				providerName, testDependencyTrack.PublisherKindAttribute("slack"),
+			),
+			fmt.Sprintf(`
+resource "dependencytrack_notification_rule" "test" {
+	name                = %[1]q
+	publisher_id        = dependencytrack_notification_publisher.test.id
+	scope               = "PORTFOLIO"
+	notification_level  = "INFORMATIONAL"
+	notify_on           = ["NEW_VULNERABILITY"]
+	publisher_config_wo = %[2]q
+	%[3]s
+}
+`,
+				ruleName, publisherConfig, extra,
+			),
+		),
+	)
 }
 
 func testAccNotificationRuleConfigBasic(testDependencyTrack *testutils.TestDependencyTrack, providerName, ruleName, scope, notificationLevel string) string {
